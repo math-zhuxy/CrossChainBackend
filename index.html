@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cross-Chain Application</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 2em;
+        }
+
+        .container {
+            max-width: 600px;
+            margin: auto;
+            padding: 1em;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+        }
+
+        .input-group {
+            margin-bottom: 1em;
+        }
+
+        label {
+            display: block;
+            margin-bottom: .5em;
+        }
+
+        input {
+            width: 100%;
+            padding: .5em;
+            box-sizing: border-box;
+        }
+
+        button {
+            padding: .7em;
+            cursor: pointer;
+        }
+
+        .balances {
+            margin-top: 1em;
+            padding-top: 1em;
+            border-top: 1px solid #ccc;
+        }
+
+        .log {
+            margin-top: 1em;
+            background-color: #f0f0f0;
+            padding: 1em;
+            border-radius: 5px;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <h2>Cross-Chain Transfer</h2>
+
+        <div class="input-group">
+            <label for="sourceProviderUrl">起始链 RPC URL:</label>
+            <input type="text" id="sourceProviderUrl" value="http://127.0.0.1:8000">
+        </div>
+        <div class="input-group">
+            <label for="destProviderUrl">目标链 RPC URL:</label>
+            <input type="text" id="destProviderUrl" value="http://127.0.0.1:8001">
+        </div>
+
+        <div class="input-group">
+            <label for="sourcePrivateKey">起始链私钥:</label>
+            <input type="password" id="sourcePrivateKey" placeholder="Enter your private key for the source chain">
+        </div>
+
+        <div class="input-group">
+            <label for="destAddress">目标链公钥 (地址):</label>
+            <input type="text" id="destAddress" placeholder="Enter your public key (address) for the destination chain">
+        </div>
+
+        <button id="checkBalancesBtn">查询余额</button>
+
+        <div class="balances">
+            <p>起始链余额: <span id="sourceBalance">N/A</span> ETH</p>
+            <p>目标链余额: <span id="destBalance">N/A</span> ETH</p>
+        </div>
+
+        <hr>
+
+        <h3>部署合约</h3>
+        <button id="deployContractBtn">部署新合约到起始链</button>
+
+        <h3>发起交易</h3>
+        <div class="input-group">
+            <label for="contractAddress">智能合约地址:</label>
+            <input type="text" id="contractAddress" placeholder="Enter the smart contract address">
+        </div>
+        <div class="input-group">
+            <label for="recipientAddress">收款人地址 (目标链):</label>
+            <input type="text" id="recipientAddress" placeholder="Enter recipient address on destination chain">
+        </div>
+        <div class="input-group">
+            <label for="amount">转账金额 (ETH):</label>
+            <input type="text" id="amount" placeholder="Enter the amount to transfer">
+        </div>
+        <button id="lockTokensBtn">调用 Lock 函数</button>
+
+        <div id="log" class="log"></div>
+    </div>
+
+    <script type="module">
+        import { ethers } from "./node_modules/ethers/dist/ethers.js";
+
+        const logger = (message) => {
+            document.getElementById('log').innerText = message;
+            console.log(message);
+        };
+
+        function getProviders() {
+            const sourceProviderUrl = document.getElementById('sourceProviderUrl').value;
+            const destProviderUrl = document.getElementById('destProviderUrl').value;
+
+            if (!sourceProviderUrl || !destProviderUrl) {
+                logger('请输入起始链和目标链的 RPC URL。');
+                return null;
+            }
+
+            try {
+                const sourceProvider = new ethers.JsonRpcProvider(sourceProviderUrl);
+                const destProvider = new ethers.JsonRpcProvider(destProviderUrl);
+                return { sourceProvider, destProvider };
+            } catch (error) {
+                logger(`创建 Provider 时出错: ${error.message}`);
+                return null;
+            }
+        }
+
+        async function checkBalances() {
+            try {
+                const providers = getProviders();
+                if (!providers) return;
+                const { sourceProvider, destProvider } = providers;
+
+                const privateKey = document.getElementById('sourcePrivateKey').value;
+                if (!privateKey) {
+                    logger('请输入起始链私钥。');
+                    return;
+                }
+                const wallet = new ethers.Wallet(privateKey, sourceProvider);
+                const sourceAddress = wallet.address;
+
+                const destAddress = document.getElementById('destAddress').value;
+                if (!ethers.isAddress(destAddress)) {
+                    logger('请输入一个有效的目标链地址。');
+                    return;
+                }
+
+                logger('正在查询余额...');
+
+                const sourceBalance = await sourceProvider.getBalance(sourceAddress);
+                document.getElementById('sourceBalance').innerText = ethers.formatEther(sourceBalance);
+
+                const destBalance = await destProvider.getBalance(destAddress);
+                document.getElementById('destBalance').innerText = ethers.formatEther(destBalance);
+
+                logger('余额查询成功！');
+            } catch (error) {
+                logger(`错误: ${error.message}`);
+            }
+        }
+
+        async function lockTokens() {
+            try {
+                const providers = getProviders();
+                if (!providers) return;
+                const { sourceProvider } = providers;
+
+                const privateKey = document.getElementById('sourcePrivateKey').value;
+                const recipientAddress = document.getElementById('recipientAddress').value;
+                const contractAddress = document.getElementById('contractAddress').value;
+                const amount = document.getElementById('amount').value;
+
+                if (!privateKey || !recipientAddress || !contractAddress || !amount) {
+                    logger('请填写所有字段。');
+                    return;
+                }
+
+                if (!ethers.isAddress(recipientAddress) || !ethers.isAddress(contractAddress)) {
+                    logger('无效的地址格式。');
+                    return;
+                }
+
+                logger('正在准备交易...');
+
+                const wallet = new ethers.Wallet(privateKey, sourceProvider);
+
+                // ABI 只需包含您要调用的函数
+                const contractAbi = [
+                    "function lock(address destChainAddress) public payable"
+                ];
+
+                const contract = new ethers.Contract(contractAddress, contractAbi, wallet);
+
+                const txValue = ethers.parseEther(amount);
+
+                logger(`正在向合约 ${contractAddress} 发送 ${amount} ETH...`);
+
+                const tx = await contract.lock(recipientAddress, { value: txValue });
+
+                logger(`交易已发送，交易哈希: ${tx.hash}`);
+                logger('正在等待交易确认...');
+
+                await tx.wait();
+
+                logger('交易已确认！锁币成功。');
+
+            } catch (error) {
+                logger(`错误: ${error.message}`);
+            }
+        }
+
+        async function deployContract() {
+            try {
+                const providers = getProviders();
+                if (!providers) return;
+                const { sourceProvider } = providers;
+
+                const privateKey = document.getElementById('sourcePrivateKey').value;
+                if (!privateKey) {
+                    logger('请输入起始链私钥以部署合约。');
+                    return;
+                }
+
+                logger('正在准备部署合约...');
+                const wallet = new ethers.Wallet(privateKey, sourceProvider);
+
+                logger('正在获取合约 ABI 和 Bytecode...');
+                const abiResponse = await fetch('./crosschain.abi');
+                if (!abiResponse.ok) throw new Error('无法加载 crosschain.abi');
+                const abi = await abiResponse.json();
+
+                const bytecodeResponse = await fetch('./crosschain.bytes');
+                if (!bytecodeResponse.ok) throw new Error('无法加载 crosschain.bytes');
+                const bytecode = await bytecodeResponse.text();
+
+                const factory = new ethers.ContractFactory(abi, bytecode, wallet);
+
+                logger('正在部署合约，请稍候...');
+                const contract = await factory.deploy();
+
+                logger(`部署交易已发送，交易哈希: ${contract.deploymentTransaction().hash}`);
+                logger('正在等待合约部署确认...');
+
+                await contract.waitForDeployment();
+                const contractAddress = await contract.getAddress();
+
+                logger(`合约部署成功！地址: ${contractAddress}`);
+                document.getElementById('contractAddress').value = contractAddress;
+
+            } catch (error) {
+                logger(`部署合约时出错: ${error.message}`);
+            }
+        }
+
+        document.getElementById('checkBalancesBtn').addEventListener('click', checkBalances);
+        document.getElementById('lockTokensBtn').addEventListener('click', lockTokens);
+        document.getElementById('deployContractBtn').addEventListener('click', deployContract);
+
+        // 当目标链地址变化时，同步更新收款人地址
+        document.getElementById('destAddress').addEventListener('input', (e) => {
+            document.getElementById('recipientAddress').value = e.target.value;
+        });
+    </script>
+</body>
+
+</html>
